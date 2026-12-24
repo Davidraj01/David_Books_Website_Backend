@@ -78,7 +78,20 @@ orderSchema.pre('validate', async function setNumber(next) {
   next();
 });
 
+const pageSchema = new Schema(
+  {
+    slug: { type: String, required: true, unique: true, trim: true, lowercase: true },
+    title: { type: String, required: true, trim: true, maxlength: 120 },
+    body: { type: String, default: '', maxlength: 40000 },
+    published: { type: Boolean, default: true },
+    inFooter: { type: Boolean, default: true },
+    order: { type: Number, default: 0 },
+  },
+  { timestamps: true }
+);
+
 module.exports = {
+  Page: mongoose.model('Page', pageSchema),
   PaymentMethod: mongoose.model('PaymentMethod', paymentMethodSchema),
   Order: mongoose.model('Order', orderSchema),
   PushSub: mongoose.model('PushSub', pushSubSchema),

@@ -52,6 +52,9 @@ router.get('/settings', async (_req, res) => {
   // verification codes and robots text stay server-side only
   delete s.robotsExtra;
   delete s.vapidPrivate;
+  delete s.cloudApiSecret;
+  delete s.cloudApiKey;
+  delete s.cloudName;
   res.json(s);
 });
 

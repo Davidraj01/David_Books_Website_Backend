@@ -84,6 +84,9 @@ const settingsSchema = new Schema(
     maxReaderDevices: { type: Number, default: 2, min: 1 },
     vapidPublic: { type: String, default: '' },
     vapidPrivate: { type: String, default: '' }, // never sent to any browser
+    cloudName: { type: String, default: '' },
+    cloudApiKey: { type: String, default: '' },
+    cloudApiSecret: { type: String, default: '' }, // never sent to any browser
   },
   { timestamps: true }
 );

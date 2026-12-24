@@ -6,7 +6,9 @@ const multer = require('multer');
 const config = require('../config');
 const auth = require('../middleware/auth');
 const sharp = require('sharp');
-const { Book, Author, Settings, Contact, PaymentMethod, Order, PushSub } = require('../models');
+const { Book, Author, Settings, Contact, PaymentMethod, Order, PushSub, Page } = require('../models');
+const cloud = require('../services/cloudinary');
+const { ensureDefaults } = require('./pages');
 const ebook = require('../services/ebook');
 const push = require('../services/push');
 const { markPaid, notifyStatus } = require('../services/orders');
@@ -30,11 +32,15 @@ router.post('/upload', (req, res) => {
     if (err) return res.status(400).json({ message: err.code === 'LIMIT_FILE_SIZE' ? 'Image is larger than 8 MB' : err.message });
     if (!req.file) return res.status(400).json({ message: 'No image received' });
     try {
+      let out;
+      try { out = await sharp(req.file.buffer).rotate().resize({ width: 1600, withoutEnlargement: true }).webp({ quality: 86 }).toBuffer(); } catch { return res.status(400).json({ message: 'That file is not a valid image' }); }
+      const remote = await cloud.upload(out); // Cloudinary when it is set up, otherwise the server disk
+      if (remote) return res.json({ url: remote });
       const name = `${Date.now()}-${crypto.randomBytes(6).toString('hex')}.webp`;
-      await sharp(req.file.buffer).rotate().resize({ width: 1600, withoutEnlargement: true }).webp({ quality: 86 }).toFile(path.join(config.uploadDir, name));
+      fs.writeFileSync(path.join(config.uploadDir, name), out);
       res.json({ url: `/uploads/${name}` });
-    } catch {
-      res.status(400).json({ message: 'That file is not a valid image' });
+    } catch (e) {
+      res.status(502).json({ message: e.message || 'Could not save the image' });
     }
   });
 });
@@ -131,16 +137,17 @@ router.put('/author', async (req, res) => {
 });
 
 // ---------- site settings / SEO ----------
-const safeSettings = (s) => { const o = s.toObject(); delete o.vapidPrivate; return o; };
+const safeSettings = (s) => { const o = s.toObject(); delete o.vapidPrivate; o.hasCloudSecret = !!o.cloudApiSecret; delete o.cloudApiSecret; return o; };
 router.get('/settings', async (_req, res) => res.json(safeSettings(await getSettings())));
 router.put('/settings', async (req, res) => {
   const s = await getSettings();
   const b = req.body;
   Object.assign(
     s,
-    pick(b, ['siteName', 'homeHeading', 'homeSubheading', 'footerText', 'authorAmazonUrl', 'defaultOgImage', 'twitterHandle', 'googleVerification', 'bingVerification', 'gaId', 'robotsExtra', 'currency', 'currencySymbol', 'supportPhone', 'supportEmail'])
+    pick(b, ['siteName', 'homeHeading', 'homeSubheading', 'footerText', 'authorAmazonUrl', 'defaultOgImage', 'twitterHandle', 'googleVerification', 'bingVerification', 'gaId', 'robotsExtra', 'currency', 'currencySymbol', 'supportPhone', 'supportEmail', 'cloudName', 'cloudApiKey'])
   );
   Object.assign(s, pick(b, ['storeOpen']));
+  if (b.cloudApiSecret) s.cloudApiSecret = String(b.cloudApiSecret).trim(); // blank = keep the saved one
   for (const k of ['shippingFee', 'freeShippingAbove', 'maxReaderDevices']) if (b[k] !== undefined) s[k] = Math.max(k === 'maxReaderDevices' ? 1 : 0, Number(b[k]) || 0);
   if (b.homeSeo) s.homeSeo = { ...plain(s.homeSeo), ...cleanSeo(b.homeSeo) };
   await s.save();
@@ -241,5 +248,68 @@ router.post('/push/subscribe', async (req, res) => {
 });
 router.post('/push/unsubscribe', async (req, res) => { await PushSub.deleteOne({ endpoint: req.body.endpoint }); res.json({ ok: true }); });
 router.post('/push/test', async (_req, res) => { await push.notifyAdmins({ title: 'Notifications are working', body: 'You will be alerted here for new orders and payments.', url: '/admin/orders', tag: 'test' }); res.json({ ok: true }); });
+
+// ---------- image storage (Cloudinary) ----------
+router.get('/storage', async (_req, res) => {
+  const c = await cloud.creds();
+  res.json(c ? { configured: true, source: c.source, cloud: c.cloud } : { configured: false });
+});
+router.post('/storage/test', async (_req, res) => {
+  try { res.json(await cloud.check()); } catch (e) { res.json({ ok: false, message: e.message }); }
+});
+// moves images that live on this server's disk (/uploads/...) to Cloudinary and rewrites the links
+router.post('/storage/migrate', async (_req, res) => {
+  if (!(await cloud.creds())) return res.status(400).json({ message: 'Set up Cloudinary first' });
+  const seen = new Map();
+  const stats = { moved: 0, missing: 0, failed: 0 };
+  const move = async (url) => {
+    if (typeof url !== 'string' || !url.startsWith('/uploads/')) return url;
+    if (seen.has(url)) return seen.get(url);
+    const file = path.join(config.uploadDir, path.basename(url));
+    let out = url;
+    if (!fs.existsSync(file)) stats.missing += 1;
+    else {
+      try { out = (await cloud.upload(fs.readFileSync(file), { mime: /\.jpe?g$/i.test(file) ? 'image/jpeg' : /\.png$/i.test(file) ? 'image/png' : 'image/webp' })) || url; if (out !== url) stats.moved += 1; } catch { stats.failed += 1; }
+    }
+    seen.set(url, out);
+    return out;
+  };
+  for (const b of await Book.find()) {
+    b.cover = await move(b.cover);
+    if (b.seo) b.seo.ogImage = await move(b.seo.ogImage);
+    await b.save();
+  }
+  const a = await getAuthor();
+  a.photo = await move(a.photo);
+  if (a.seo) a.seo.ogImage = await move(a.seo.ogImage);
+  await a.save();
+  const s = await getSettings();
+  s.defaultOgImage = await move(s.defaultOgImage);
+  if (s.homeSeo) s.homeSeo.ogImage = await move(s.homeSeo.ogImage);
+  await s.save();
+  for (const m of await PaymentMethod.find()) { m.qrImage = await move(m.qrImage); await m.save(); }
+  res.json(stats);
+});
+
+// ---------- policy pages ----------
+router.get('/pages', async (_req, res) => { await ensureDefaults(); res.json(await Page.find().sort({ order: 1, createdAt: 1 }).lean()); });
+router.post('/pages', async (req, res) => {
+  const b = req.body;
+  if (!String(b.title || '').trim()) return res.status(400).json({ message: 'Title is required' });
+  const slug = slugify(b.slug || b.title);
+  if (await Page.exists({ slug })) return res.status(400).json({ message: 'A page with that address already exists' });
+  const last = await Page.findOne().sort({ order: -1 }).lean();
+  res.status(201).json(await Page.create({ slug, title: b.title, body: b.body || '', published: b.published !== false, inFooter: b.inFooter !== false, order: (last?.order || 0) + 1 }));
+});
+router.put('/pages/:id', async (req, res) => {
+  const p = await Page.findById(req.params.id);
+  if (!p) return res.status(404).json({ message: 'Page not found' });
+  const b = req.body;
+  if (b.title !== undefined && !String(b.title).trim()) return res.status(400).json({ message: 'Title is required' });
+  Object.assign(p, pick(b, ['title', 'body', 'published', 'inFooter']));
+  await p.save();
+  res.json(p);
+});
+router.delete('/pages/:id', async (req, res) => { await Page.findByIdAndDelete(req.params.id); res.json({ ok: true }); });
 
 module.exports = router;

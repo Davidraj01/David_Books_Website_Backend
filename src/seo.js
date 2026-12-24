@@ -4,7 +4,7 @@
 const fs = require('fs');
 const path = require('path');
 const config = require('./config');
-const { Book } = require('./models');
+const { Book, Page } = require('./models');
 const { getSettings, getAuthor } = require('./routes/public');
 const { esc } = require('./util');
 
@@ -158,9 +158,11 @@ async function renderPage(req, res, next) {
 async function sitemap(_req, res, next) {
   try {
     const books = await Book.find({ published: true, 'seo.noindex': { $ne: true } }).select('slug updatedAt').lean();
+    const pages = await Page.find({ published: true }).select('slug updatedAt').lean();
     const urls = [
       { loc: `${config.siteUrl}/` },
       { loc: `${config.siteUrl}/about` },
+      ...pages.map((p) => ({ loc: `${config.siteUrl}/page/${encodeURIComponent(p.slug)}`, lastmod: p.updatedAt.toISOString().slice(0, 10) })),
       ...books.map((b) => ({ loc: `${config.siteUrl}/books/${encodeURIComponent(b.slug)}`, lastmod: b.updatedAt.toISOString().slice(0, 10) })),
     ];
     const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls

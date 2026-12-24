@@ -40,6 +40,7 @@ app.use('/api/auth', wrap(require('./routes/auth')));
 app.use('/api/admin', wrap(require('./routes/admin')));
 app.use('/api', wrap(require('./routes/public')));
 app.use('/api', wrap(require('./routes/store')));
+app.use('/api', wrap(require('./routes/pages')));
 app.use('/api', (_req, res) => res.status(404).json({ message: 'Not found' }));
 
 app.use('/uploads', express.static(config.uploadDir, { maxAge: '30d', immutable: true }));
