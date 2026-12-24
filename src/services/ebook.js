@@ -72,16 +72,20 @@ async function renderPage(fileId, pageNo, watermark) {
   cc.context.fillStyle = '#ffffff';
   cc.context.fillRect(0, 0, cc.canvas.width, cc.canvas.height);
   await page.render({ canvasContext: cc.context, viewport: vp, canvasFactory: factory }).promise;
-  // faint diagonal watermark with the buyer's e-mail: a leaked screenshot can be traced
+  // clear diagonal watermark (buyer's email, phone and order number): a shared screenshot can be traced
   const ctx = cc.context;
+  const W = cc.canvas.width;
+  const H = cc.canvas.height;
   ctx.save();
-  ctx.globalAlpha = 0.09;
-  ctx.fillStyle = '#000000';
-  ctx.font = `${Math.round(cc.canvas.width / 30)}px sans-serif`;
-  ctx.rotate(-Math.PI / 6);
-  const step = cc.canvas.width / 4;
-  for (let y = -cc.canvas.height; y < cc.canvas.height * 1.5; y += step) {
-    for (let x = -cc.canvas.width; x < cc.canvas.width * 1.5; x += step * 2.2) ctx.fillText(watermark, x + ((y / step) % 2) * step, y);
+  ctx.globalAlpha = 0.17;
+  ctx.fillStyle = '#7a1f1f';
+  ctx.font = `bold ${Math.max(14, Math.round(W / 34))}px sans-serif`;
+  ctx.rotate(-Math.PI / 7);
+  const rowH = W / 5.5;
+  const colW = Math.max(ctx.measureText(watermark).width + W * 0.12, W * 0.6);
+  let row = 0;
+  for (let y = -H * 0.3; y < H * 1.4; y += rowH, row += 1) {
+    for (let x = -W * 0.5 + (row % 2) * (colW / 2); x < W * 1.4; x += colW) ctx.fillText(watermark, x, y);
   }
   ctx.restore();
   const out = cc.canvas.toBuffer('image/jpeg', 80);
