@@ -72,10 +72,11 @@ async function renderPage(fileId, pageNo, watermark) {
   cc.context.fillStyle = '#ffffff';
   cc.context.fillRect(0, 0, cc.canvas.width, cc.canvas.height);
   await page.render({ canvasContext: cc.context, viewport: vp, canvasFactory: factory }).promise;
-  // clear diagonal watermark (buyer's email, phone and order number): a shared screenshot can be traced
+  // optional diagonal watermark (buyer's email, phone and order number); pass an empty string to turn it off
   const ctx = cc.context;
   const W = cc.canvas.width;
   const H = cc.canvas.height;
+  if (watermark) {
   ctx.save();
   ctx.globalAlpha = 0.17;
   ctx.fillStyle = '#7a1f1f';
@@ -88,6 +89,7 @@ async function renderPage(fileId, pageNo, watermark) {
     for (let x = -W * 0.5 + (row % 2) * (colW / 2); x < W * 1.4; x += colW) ctx.fillText(watermark, x, y);
   }
   ctx.restore();
+  }
   const out = cc.canvas.toBuffer('image/jpeg', 80);
   factory.destroy(cc);
   cache.set(key, out);

@@ -18,7 +18,7 @@ const pages = [
 - An e-book is a licence to read the book for your own personal use. It is not a transfer of ownership or copyright.
 - E-books can be read only inside this website after payment. They cannot be downloaded.
 - Each purchase can be opened on a limited number of devices. You must not share your reading link, copy, photograph, record, resell or distribute the book or any part of it.
-- Each page carries your email address as a watermark. If we find a book has been shared, we may withdraw access without refund.
+- If we find a book has been shared, we may withdraw access without refund.
 
 ## Paperbacks
 Paperbacks are sent by courier to the address you give us. Please check that your address and phone number are correct. See our Shipping & Delivery page.

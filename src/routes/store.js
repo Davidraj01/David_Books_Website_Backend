@@ -177,7 +177,7 @@ router.get('/read/page/:n', async (req, res) => {
   const o = await Order.findById(p.oid).lean();
   if (!o || o.paymentStatus !== 'paid' || !o.devices.includes(p.dev)) return res.status(403).json({ message: 'Access removed' });
   const book = await Book.findById(o.book).lean();
-  const img = book?.ebookFileId ? await ebook.renderPage(book.ebookFileId, parseInt(req.params.n, 10), `${o.customer.email}  ·  ${o.customer.phone}  ·  Order #${o.number}`) : null;
+  const img = book?.ebookFileId ? await ebook.renderPage(book.ebookFileId, parseInt(req.params.n, 10), '') : null;
   if (!img) return res.status(404).json({ message: 'Page not found' });
   res.set({ 'Content-Type': 'image/jpeg', 'Cache-Control': 'private, no-store', 'Content-Disposition': 'inline; filename="page.jpg"', 'X-Robots-Tag': 'noindex' });
   res.send(img);
