@@ -10,11 +10,17 @@ async function ensureDefaults() {
   if (!(await Page.countDocuments())) await Page.insertMany(defaults.map((p, i) => ({ ...p, order: i + 1 })));
   seeded = true;
 }
-const fill = (text, s) =>
-  String(text || '')
-    .replace(/\{\{siteName\}\}/g, s.siteName)
-    .replace(/\{\{supportPhone\}\}/g, s.supportPhone || '')
-    .replace(/\{\{supportEmail\}\}/g, s.supportEmail || '');
+// fills {{siteName}} / {{supportPhone}} / {{supportEmail}}; a bullet whose value is blank is left out
+const fill = (text, s) => {
+  const vals = { siteName: s.siteName || '', supportPhone: s.supportPhone || '', supportEmail: s.supportEmail || '' };
+  return String(text || '')
+    .split('\n')
+    .filter((line) => !/^\s*[-•]\s/.test(line) || !Object.keys(vals).some((k) => line.includes(`{{${k}}}`) && !vals[k]))
+    .join('\n')
+    .replace(/\{\{(siteName|supportPhone|supportEmail)\}\}/g, (_m, k) => vals[k])
+    .replace(/[ \t]+([.,])/g, '$1')
+    .replace(/[ \t]{2,}/g, ' ');
+};
 
 router.get('/pages', async (_req, res) => {
   await ensureDefaults();

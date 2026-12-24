@@ -79,7 +79,7 @@ const settingsSchema = new Schema(
     currencySymbol: { type: String, default: '₹' },
     shippingFee: { type: Number, default: 0, min: 0 }, // flat courier charge per paperback order
     freeShippingAbove: { type: Number, default: 0, min: 0 }, // 0 = never free
-    supportPhone: { type: String, default: '' },
+    supportPhone: { type: String, default: '+91 9994401291' },
     supportEmail: { type: String, default: '' },
     maxReaderDevices: { type: Number, default: 2, min: 1 },
     vapidPublic: { type: String, default: '' },
