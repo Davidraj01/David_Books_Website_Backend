@@ -17,7 +17,7 @@ const bookSchema = new Schema(
     language: { type: String, default: 'en', trim: true, lowercase: true }, // en, ta, ...
     description: { type: String, default: '', maxlength: 8000 },
     cover: { type: String, default: '' }, // /uploads/xyz.jpg
-    amazonUrl: { type: String, required: true, trim: true },
+    amazonUrl: { type: String, default: '', trim: true }, // empty = not on Amazon
     isbn: { type: String, default: '', trim: true },
     order: { type: Number, default: 0, index: true },
     published: { type: Boolean, default: true },

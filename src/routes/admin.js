@@ -65,7 +65,7 @@ router.get('/books/:id', async (req, res) => {
 router.post('/books', async (req, res) => {
   const b = req.body;
   if (!String(b.title || '').trim()) return res.status(400).json({ message: 'Title is required' });
-  if (!isHttpUrl(b.amazonUrl)) return res.status(400).json({ message: 'Amazon link must start with https://' });
+  if (b.amazonUrl && !isHttpUrl(b.amazonUrl)) return res.status(400).json({ message: 'Amazon link must start with https:// (or leave it empty)' });
   const last = await Book.findOne().sort({ order: -1 }).lean();
   const book = await Book.create({
     ...pick(b, BOOK_KEYS),
@@ -83,7 +83,7 @@ router.put('/books/:id', async (req, res) => {
   const book = await Book.findById(req.params.id);
   if (!book) return res.status(404).json({ message: 'Book not found' });
   if (b.title !== undefined && !String(b.title).trim()) return res.status(400).json({ message: 'Title is required' });
-  if (b.amazonUrl !== undefined && !isHttpUrl(b.amazonUrl)) return res.status(400).json({ message: 'Amazon link must start with https://' });
+  if (b.amazonUrl && !isHttpUrl(b.amazonUrl)) return res.status(400).json({ message: 'Amazon link must start with https:// (or leave it empty)' });
   Object.assign(book, pick(b, BOOK_KEYS));
   if (b.ebookPrice !== undefined) book.ebookPrice = price(b.ebookPrice);
   if (b.paperbackPrice !== undefined) book.paperbackPrice = price(b.paperbackPrice);

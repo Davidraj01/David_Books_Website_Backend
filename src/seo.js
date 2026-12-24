@@ -122,7 +122,7 @@ async function metaFor(pathname) {
           isbn: book.isbn || undefined,
           author: { '@type': 'Person', name: authorName },
           url: base.url,
-          offers: { '@type': 'Offer', url: book.amazonUrl, availability: 'https://schema.org/InStock' },
+          offers: { '@type': 'Offer', url: book.amazonUrl || base.url, availability: 'https://schema.org/InStock' },
         },
       }),
     };
