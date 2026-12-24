@@ -7,7 +7,7 @@ const { getSettings } = require('./public');
 const rzp = require('../services/razorpay');
 const push = require('../services/push');
 const ebook = require('../services/ebook');
-const { markPaid, publicView, findForBuyer, code, money } = require('../services/orders');
+const { mailOrderPlaced, markPaid, publicView, findForBuyer, code, money } = require('../services/orders');
 
 const clean = (v, n = 200) => String(v ?? '').trim().slice(0, n);
 const emailOk = (e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
@@ -79,6 +79,8 @@ router.post('/orders', orderLimiter, async (req, res) => {
   }
   await order.save();
 
+  mailOrderPlaced(order, method.name);
+  if (s.supportEmail) require('../services/mailer').send({ to: s.supportEmail, subject: `New ${type === 'ebook' ? 'e-book' : 'paperback'} order ${code(order)}`, text: `${customer.name} (${customer.email}, ${customer.phone}) ordered ${book.title} for ${money(order)} via ${method.name}. Open the admin panel to review.` });
   push.notifyAdmins({
     title: `New ${type === 'ebook' ? 'e-book' : 'paperback'} order ${code(order)}`,
     body: `${customer.name} · ${book.title} · ${money(order)} · ${method.name}`,

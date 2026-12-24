@@ -137,16 +137,19 @@ router.put('/author', async (req, res) => {
 });
 
 // ---------- site settings / SEO ----------
-const safeSettings = (s) => { const o = s.toObject(); delete o.vapidPrivate; o.hasCloudSecret = !!o.cloudApiSecret; delete o.cloudApiSecret; return o; };
+const safeSettings = (s) => { const o = s.toObject(); delete o.vapidPrivate; o.hasCloudSecret = !!o.cloudApiSecret; delete o.cloudApiSecret; o.hasSmtpPass = !!o.smtpPass; delete o.smtpPass; return o; };
 router.get('/settings', async (_req, res) => res.json(safeSettings(await getSettings())));
 router.put('/settings', async (req, res) => {
   const s = await getSettings();
   const b = req.body;
   Object.assign(
     s,
-    pick(b, ['siteName', 'homeHeading', 'homeSubheading', 'footerText', 'authorAmazonUrl', 'defaultOgImage', 'twitterHandle', 'googleVerification', 'bingVerification', 'gaId', 'robotsExtra', 'currency', 'currencySymbol', 'supportPhone', 'supportEmail', 'cloudName', 'cloudApiKey'])
+    pick(b, ['siteName', 'homeHeading', 'homeSubheading', 'footerText', 'authorAmazonUrl', 'defaultOgImage', 'twitterHandle', 'googleVerification', 'bingVerification', 'gaId', 'robotsExtra', 'currency', 'currencySymbol', 'supportPhone', 'supportEmail', 'cloudName', 'cloudApiKey', 'smtpHost', 'smtpUser', 'smtpFrom'])
   );
   Object.assign(s, pick(b, ['storeOpen']));
+  if (b.smtpPass) s.smtpPass = String(b.smtpPass).replace(/\s+/g, ''); // blank = keep the saved one (app passwords are shown with spaces)
+  if (b.smtpPort !== undefined) s.smtpPort = Number(b.smtpPort) || 587;
+  if (b.smtpSecure !== undefined) s.smtpSecure = !!b.smtpSecure;
   if (b.cloudApiSecret) s.cloudApiSecret = String(b.cloudApiSecret).trim(); // blank = keep the saved one
   for (const k of ['shippingFee', 'freeShippingAbove', 'maxReaderDevices']) if (b[k] !== undefined) s[k] = Math.max(k === 'maxReaderDevices' ? 1 : 0, Number(b[k]) || 0);
   if (b.homeSeo) s.homeSeo = { ...plain(s.homeSeo), ...cleanSeo(b.homeSeo) };
@@ -248,6 +251,14 @@ router.post('/push/subscribe', async (req, res) => {
 });
 router.post('/push/unsubscribe', async (req, res) => { await PushSub.deleteOne({ endpoint: req.body.endpoint }); res.json({ ok: true }); });
 router.post('/push/test', async (_req, res) => { await push.notifyAdmins({ title: 'Notifications are working', body: 'You will be alerted here for new orders and payments.', url: '/admin/orders', tag: 'test' }); res.json({ ok: true }); });
+
+// ---------- email ----------
+router.post('/mail/test', async (req, res) => {
+  const to = String(req.body.to || '').trim();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) return res.status(400).json({ ok: false, message: 'Enter a valid email address to send the test to' });
+  const r = await require('../services/mailer').send({ to, subject: 'Test email from your website', text: 'Email sending is working. Buyers will now get login codes and order emails.' }, { throwOnError: true }).then(() => ({ ok: true, message: `Test email sent to ${to}` })).catch((e) => ({ ok: false, message: e.message }));
+  res.json(r);
+});
 
 // ---------- image storage (Cloudinary) ----------
 router.get('/storage', async (_req, res) => {

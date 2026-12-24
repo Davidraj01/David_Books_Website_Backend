@@ -87,6 +87,13 @@ const settingsSchema = new Schema(
     cloudName: { type: String, default: '' },
     cloudApiKey: { type: String, default: '' },
     cloudApiSecret: { type: String, default: '' }, // never sent to any browser
+    // ---- email (nodemailer) ----
+    smtpHost: { type: String, default: '' },
+    smtpPort: { type: Number, default: 587 },
+    smtpSecure: { type: Boolean, default: false }, // true for port 465
+    smtpUser: { type: String, default: '' },
+    smtpPass: { type: String, default: '' }, // never sent to any browser
+    smtpFrom: { type: String, default: '' },
   },
   { timestamps: true }
 );
@@ -109,8 +116,14 @@ const contactSchema = new Schema(
   { timestamps: true }
 );
 
+// buyers sign in with their email and a one-time code (no password to remember)
+const customerSchema = new Schema({ email: { type: String, required: true, unique: true, lowercase: true, trim: true }, lastLogin: Date }, { timestamps: true });
+const loginCodeSchema = new Schema({ email: { type: String, required: true, index: true }, codeHash: String, tries: { type: Number, default: 0 }, expiresAt: { type: Date, expires: 0 } });
+
 module.exports = {
   ...require('./store'),
+  Customer: mongoose.model('Customer', customerSchema),
+  LoginCode: mongoose.model('LoginCode', loginCodeSchema),
   Contact: mongoose.model('Contact', contactSchema),
   Book: mongoose.model('Book', bookSchema),
   Author: mongoose.model('Author', authorSchema),

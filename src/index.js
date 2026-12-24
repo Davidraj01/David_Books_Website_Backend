@@ -39,6 +39,7 @@ const wrap = (router) => {
 app.use('/api/auth', wrap(require('./routes/auth')));
 app.use('/api/admin', wrap(require('./routes/admin')));
 app.use('/api', wrap(require('./routes/public')));
+app.use('/api', wrap(require('./routes/account')));
 app.use('/api', wrap(require('./routes/store')));
 app.use('/api', wrap(require('./routes/pages')));
 app.use('/api', (_req, res) => res.status(404).json({ message: 'Not found' }));

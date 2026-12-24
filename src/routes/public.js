@@ -53,6 +53,7 @@ router.get('/settings', async (_req, res) => {
   delete s.robotsExtra;
   delete s.vapidPrivate;
   delete s.cloudApiSecret;
+  ['smtpHost', 'smtpPort', 'smtpSecure', 'smtpUser', 'smtpPass', 'smtpFrom'].forEach((k) => delete s[k]);
   delete s.cloudApiKey;
   delete s.cloudName;
   res.json(s);
