@@ -6,7 +6,10 @@ const multer = require('multer');
 const config = require('../config');
 const auth = require('../middleware/auth');
 const sharp = require('sharp');
-const { Book, Author, Settings, Contact } = require('../models');
+const { Book, Author, Settings, Contact, PaymentMethod, Order, PushSub } = require('../models');
+const ebook = require('../services/ebook');
+const push = require('../services/push');
+const { markPaid, notifyStatus } = require('../services/orders');
 const { uniqueSlug, slugify, isHttpUrl } = require('../util');
 const { getSettings, getAuthor } = require('./public');
 
@@ -43,6 +46,8 @@ const SEO_KEYS = ['metaTitle', 'metaDescription', 'keywords', 'ogImage', 'noinde
 const cleanSeo = (s = {}) => pick(s, SEO_KEYS);
 
 // ---------- books ----------
+const BOOK_KEYS = ['title', 'subtitle', 'language', 'description', 'cover', 'amazonUrl', 'isbn', 'published', 'ebookPrice', 'paperbackPrice'];
+const price = (v) => Math.max(0, Math.round((Number(v) || 0) * 100) / 100);
 router.get('/books', async (_req, res) => res.json(await Book.find().sort({ order: 1, createdAt: 1 }).lean()));
 
 router.get('/books/:id', async (req, res) => {
@@ -57,7 +62,9 @@ router.post('/books', async (req, res) => {
   if (!isHttpUrl(b.amazonUrl)) return res.status(400).json({ message: 'Amazon link must start with https://' });
   const last = await Book.findOne().sort({ order: -1 }).lean();
   const book = await Book.create({
-    ...pick(b, ['title', 'subtitle', 'language', 'description', 'cover', 'amazonUrl', 'isbn', 'published']),
+    ...pick(b, BOOK_KEYS),
+    ebookPrice: price(b.ebookPrice),
+    paperbackPrice: price(b.paperbackPrice),
     slug: await uniqueSlug(b.slug || b.title),
     order: (last?.order || 0) + 1,
     seo: cleanSeo(b.seo),
@@ -71,7 +78,9 @@ router.put('/books/:id', async (req, res) => {
   if (!book) return res.status(404).json({ message: 'Book not found' });
   if (b.title !== undefined && !String(b.title).trim()) return res.status(400).json({ message: 'Title is required' });
   if (b.amazonUrl !== undefined && !isHttpUrl(b.amazonUrl)) return res.status(400).json({ message: 'Amazon link must start with https://' });
-  Object.assign(book, pick(b, ['title', 'subtitle', 'language', 'description', 'cover', 'amazonUrl', 'isbn', 'published']));
+  Object.assign(book, pick(b, BOOK_KEYS));
+  if (b.ebookPrice !== undefined) book.ebookPrice = price(b.ebookPrice);
+  if (b.paperbackPrice !== undefined) book.paperbackPrice = price(b.paperbackPrice);
   if (b.slug !== undefined && b.slug !== '' && slugify(b.slug) !== book.slug) {
     const old = book.slug;
     book.slug = await uniqueSlug(b.slug, book._id);
@@ -83,7 +92,8 @@ router.put('/books/:id', async (req, res) => {
 });
 
 router.delete('/books/:id', async (req, res) => {
-  await Book.findByIdAndDelete(req.params.id);
+  const gone = await Book.findByIdAndDelete(req.params.id);
+  if (gone?.ebookFileId) await ebook.deleteFile(gone.ebookFileId);
   res.json({ ok: true });
 });
 
@@ -121,17 +131,115 @@ router.put('/author', async (req, res) => {
 });
 
 // ---------- site settings / SEO ----------
-router.get('/settings', async (_req, res) => res.json(await getSettings()));
+const safeSettings = (s) => { const o = s.toObject(); delete o.vapidPrivate; return o; };
+router.get('/settings', async (_req, res) => res.json(safeSettings(await getSettings())));
 router.put('/settings', async (req, res) => {
   const s = await getSettings();
   const b = req.body;
   Object.assign(
     s,
-    pick(b, ['siteName', 'homeHeading', 'homeSubheading', 'footerText', 'authorAmazonUrl', 'defaultOgImage', 'twitterHandle', 'googleVerification', 'bingVerification', 'gaId', 'robotsExtra'])
+    pick(b, ['siteName', 'homeHeading', 'homeSubheading', 'footerText', 'authorAmazonUrl', 'defaultOgImage', 'twitterHandle', 'googleVerification', 'bingVerification', 'gaId', 'robotsExtra', 'currency', 'currencySymbol', 'supportPhone', 'supportEmail'])
   );
+  Object.assign(s, pick(b, ['storeOpen']));
+  for (const k of ['shippingFee', 'freeShippingAbove', 'maxReaderDevices']) if (b[k] !== undefined) s[k] = Math.max(k === 'maxReaderDevices' ? 1 : 0, Number(b[k]) || 0);
   if (b.homeSeo) s.homeSeo = { ...plain(s.homeSeo), ...cleanSeo(b.homeSeo) };
   await s.save();
-  res.json(s);
+  res.json(safeSettings(s));
 });
+
+
+// ---------- e-book file (PDF kept privately in the database) ----------
+const pdfUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 60 * 1024 * 1024 } });
+router.post('/books/:id/ebook', (req, res) => {
+  pdfUpload.single('file')(req, res, async (err) => {
+    if (err) return res.status(400).json({ message: err.code === 'LIMIT_FILE_SIZE' ? 'PDF is larger than 60 MB' : err.message });
+    const f = req.file;
+    if (!f || f.buffer.slice(0, 5).toString() !== '%PDF-') return res.status(400).json({ message: 'Please choose a PDF file' });
+    const book = await Book.findById(req.params.id);
+    if (!book) return res.status(404).json({ message: 'Book not found' });
+    let pages;
+    try { pages = await ebook.pageCount(f.buffer); } catch { return res.status(400).json({ message: 'That PDF could not be read. Try exporting it again.' }); }
+    const id = await ebook.saveFile(f.buffer, f.originalname);
+    if (book.ebookFileId) await ebook.deleteFile(book.ebookFileId);
+    book.ebookFileId = id; book.ebookFileName = f.originalname; book.ebookPages = pages;
+    await book.save();
+    res.json({ ebookFileName: book.ebookFileName, ebookPages: pages });
+  });
+});
+router.delete('/books/:id/ebook', async (req, res) => {
+  const book = await Book.findById(req.params.id);
+  if (book?.ebookFileId) { await ebook.deleteFile(book.ebookFileId); book.ebookFileId = null; book.ebookFileName = ''; book.ebookPages = 0; await book.save(); }
+  res.json({ ok: true });
+});
+
+// ---------- payment methods ----------
+const mView = (m) => { const o = m.toObject ? m.toObject() : m; const { keySecret, webhookSecret, ...rest } = o; return { ...rest, hasSecret: !!keySecret, hasWebhookSecret: !!webhookSecret }; };
+const M_KEYS = ['type', 'name', 'enabled', 'forEbook', 'forPaperback', 'instructions', 'qrImage', 'keyId'];
+router.get('/payment-methods', async (_req, res) => res.json((await PaymentMethod.find().sort({ order: 1, createdAt: 1 })).map(mView)));
+router.post('/payment-methods', async (req, res) => {
+  const b = req.body;
+  if (!['razorpay', 'manual', 'cod'].includes(b.type)) return res.status(400).json({ message: 'Choose a type' });
+  if (!String(b.name || '').trim()) return res.status(400).json({ message: 'Give this method a name' });
+  const last = await PaymentMethod.findOne().sort({ order: -1 }).lean();
+  const m = await PaymentMethod.create({ ...pick(b, M_KEYS), keySecret: b.keySecret || '', webhookSecret: b.webhookSecret || '', order: (last?.order || 0) + 1, ...(b.type === 'cod' ? { forEbook: false } : {}) });
+  res.status(201).json(mView(m));
+});
+router.put('/payment-methods/:id', async (req, res) => {
+  const m = await PaymentMethod.findById(req.params.id);
+  if (!m) return res.status(404).json({ message: 'Not found' });
+  const b = req.body;
+  Object.assign(m, pick(b, M_KEYS.filter((k) => k !== 'type')));
+  if (b.keySecret) m.keySecret = b.keySecret; // left blank = keep the saved secret
+  if (b.webhookSecret) m.webhookSecret = b.webhookSecret;
+  if (m.type === 'cod') m.forEbook = false;
+  await m.save();
+  res.json(mView(m));
+});
+router.delete('/payment-methods/:id', async (req, res) => { await PaymentMethod.findByIdAndDelete(req.params.id); res.json({ ok: true }); });
+router.put('/payment-methods-order', async (req, res) => {
+  const ids = Array.isArray(req.body.ids) ? req.body.ids : [];
+  await PaymentMethod.bulkWrite(ids.map((id, i) => ({ updateOne: { filter: { _id: id }, update: { order: i + 1 } } })));
+  res.json({ ok: true });
+});
+
+// ---------- orders ----------
+router.get('/orders', async (req, res) => {
+  const q = {};
+  if (req.query.type) q.type = req.query.type;
+  if (req.query.filter === 'verify') q.paymentStatus = 'awaiting_verification';
+  else if (req.query.filter === 'todo') { q.type = 'paperback'; q.status = { $in: ['new', 'processing'] }; q.paymentStatus = { $in: ['paid', 'cod_pending'] }; }
+  const list = await Order.find(q).sort({ createdAt: -1 }).limit(500).select('-pushSubs -accessToken').lean();
+  const counts = { verify: await Order.countDocuments({ paymentStatus: 'awaiting_verification' }), todo: await Order.countDocuments({ type: 'paperback', status: { $in: ['new', 'processing'] }, paymentStatus: { $in: ['paid', 'cod_pending'] } }) };
+  res.json({ orders: list, counts });
+});
+router.put('/orders/:id', async (req, res) => {
+  const o = await Order.findById(req.params.id);
+  if (!o) return res.status(404).json({ message: 'Order not found' });
+  const b = req.body;
+  const before = o.status;
+  Object.assign(o, pick(b, ['courier', 'trackingNo', 'trackingUrl', 'adminNote']));
+  if (b.markPaid && o.paymentStatus !== 'paid') { await markPaid(o, { ref: o.paymentRef }); }
+  if (b.rejectPayment) { o.paymentStatus = 'failed'; }
+  if (b.resetDevices) o.devices = [];
+  if (b.status && ['new', 'processing', 'shipped', 'delivered', 'cancelled'].includes(b.status)) {
+    o.status = b.status;
+    if (b.status === 'delivered' && o.paymentStatus === 'cod_pending') { o.paymentStatus = 'paid'; o.paidAt = new Date(); }
+  }
+  await o.save();
+  if (o.status !== before) notifyStatus(o, o.status);
+  else if (b.notifyTracking && o.status === 'shipped') notifyStatus(o, 'shipped');
+  res.json(o);
+});
+router.delete('/orders/:id', async (req, res) => { await Order.findByIdAndDelete(req.params.id); res.json({ ok: true }); });
+
+// ---------- push notifications for the admin ----------
+router.post('/push/subscribe', async (req, res) => {
+  const sub = req.body.subscription;
+  if (!sub?.endpoint || !sub?.keys) return res.status(400).json({ message: 'Invalid subscription' });
+  await PushSub.findOneAndUpdate({ endpoint: sub.endpoint }, { endpoint: sub.endpoint, keys: sub.keys, role: 'admin', ua: String(req.headers['user-agent'] || '').slice(0, 200) }, { upsert: true });
+  res.json({ ok: true });
+});
+router.post('/push/unsubscribe', async (req, res) => { await PushSub.deleteOne({ endpoint: req.body.endpoint }); res.json({ ok: true }); });
+router.post('/push/test', async (_req, res) => { await push.notifyAdmins({ title: 'Notifications are working', body: 'You will be alerted here for new orders and payments.', url: '/admin/orders', tag: 'test' }); res.json({ ok: true }); });
 
 module.exports = router;

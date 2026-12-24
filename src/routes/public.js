@@ -9,15 +9,18 @@ async function getAuthor() {
   return (await Author.findOne({ key: 'main' })) || (await Author.create({ key: 'main' }));
 }
 
+// the e-book file id is private; the website only needs to know whether an e-book exists
+const bookView = ({ ebookFileId, ...b }) => ({ ...b, hasEbook: !!(ebookFileId && b.ebookPrice > 0), hasPaperback: b.paperbackPrice > 0 });
+
 router.get('/books', async (req, res) => {
   const q = { published: true };
   if (req.query.lang) q.language = String(req.query.lang).toLowerCase();
-  res.json(await Book.find(q).sort({ order: 1, createdAt: 1 }).lean());
+  res.json((await Book.find(q).sort({ order: 1, createdAt: 1 }).lean()).map(bookView));
 });
 
 router.get('/books/:slug', async (req, res) => {
   const book = await Book.findOne({ slug: req.params.slug, published: true }).lean();
-  if (book) return res.json(book);
+  if (book) return res.json(bookView(book));
   // the address was changed in the admin panel: tell the page where the book lives now
   const moved = await Book.findOne({ oldSlugs: req.params.slug, published: true }).select('slug').lean();
   if (moved) return res.json({ redirectTo: moved.slug });
@@ -48,6 +51,7 @@ router.get('/settings', async (_req, res) => {
   const s = (await getSettings()).toObject();
   // verification codes and robots text stay server-side only
   delete s.robotsExtra;
+  delete s.vapidPrivate;
   res.json(s);
 });
 

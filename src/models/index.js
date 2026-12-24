@@ -22,6 +22,11 @@ const bookSchema = new Schema(
     order: { type: Number, default: 0, index: true },
     published: { type: Boolean, default: true },
     clicks: { type: Number, default: 0 }, // taps on Buy on Amazon
+    ebookPrice: { type: Number, default: 0, min: 0 }, // 0 = no e-book for sale
+    paperbackPrice: { type: Number, default: 0, min: 0 }, // 0 = no paperback for sale
+    ebookFileId: { type: Schema.Types.ObjectId, default: null }, // PDF stored in MongoDB GridFS, never public
+    ebookFileName: { type: String, default: '' },
+    ebookPages: { type: Number, default: 0 },
     oldSlugs: { type: [String], default: [], index: true }, // old web addresses redirect to the new one
     seo,
   },
@@ -56,7 +61,7 @@ const authorSchema = new Schema(
 const settingsSchema = new Schema(
   {
     key: { type: String, default: 'main', unique: true },
-    siteName: { type: String, default: 'Books by the Author' },
+    siteName: { type: String, default: 'Davidraj International Publications' },
     homeHeading: { type: String, default: 'Better thinking, brighter living.' },
     homeSubheading: { type: String, default: 'Tap a cover to read more and buy it on Amazon.' },
     footerText: { type: String, default: '' },
@@ -68,6 +73,17 @@ const settingsSchema = new Schema(
     gaId: { type: String, default: '' }, // G-XXXXXXX
     robotsExtra: { type: String, default: '' },
     homeSeo: seo,
+    // ---- store ----
+    storeOpen: { type: Boolean, default: true },
+    currency: { type: String, default: 'INR' },
+    currencySymbol: { type: String, default: '₹' },
+    shippingFee: { type: Number, default: 0, min: 0 }, // flat courier charge per paperback order
+    freeShippingAbove: { type: Number, default: 0, min: 0 }, // 0 = never free
+    supportPhone: { type: String, default: '' },
+    supportEmail: { type: String, default: '' },
+    maxReaderDevices: { type: Number, default: 2, min: 1 },
+    vapidPublic: { type: String, default: '' },
+    vapidPrivate: { type: String, default: '' }, // never sent to any browser
   },
   { timestamps: true }
 );
@@ -91,6 +107,7 @@ const contactSchema = new Schema(
 );
 
 module.exports = {
+  ...require('./store'),
   Contact: mongoose.model('Contact', contactSchema),
   Book: mongoose.model('Book', bookSchema),
   Author: mongoose.model('Author', authorSchema),

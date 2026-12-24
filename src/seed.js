@@ -21,7 +21,7 @@ const { uniqueSlug } = require('./util');
   if (!(await Settings.findOne({ key: 'main' }))) {
     await Settings.create({
       key: 'main',
-      siteName: 'Dr. S. Davidraj – Books',
+      siteName: 'Davidraj International Publications',
       homeHeading: 'Better thinking, brighter living.',
       homeSubheading: 'Books by Dr. S. Davidraj and Bright Livingstone Davidraj. Tap a cover to read more and buy it on Amazon.',
       authorAmazonUrl: 'https://www.amazon.com/author/dr.s.davidrajbooks',
