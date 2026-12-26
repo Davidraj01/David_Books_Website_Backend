@@ -1,6 +1,6 @@
 const router = require('express').Router();
 const rateLimit = require('express-rate-limit');
-const { Book, Author, Settings, Contact } = require('../models');
+const { Book, Author, Settings, Contact, Post } = require('../models');
 
 async function getSettings() {
   return (await Settings.findOne({ key: 'main' })) || (await Settings.create({ key: 'main' }));
@@ -25,6 +25,32 @@ router.get('/books/:slug', async (req, res) => {
   const moved = await Book.findOne({ oldSlugs: req.params.slug, published: true }).select('slug').lean();
   if (moved) return res.json({ redirectTo: moved.slug });
   res.status(404).json({ message: 'Book not found' });
+});
+
+// ---- blog ----
+const postCard = ({ content, ...p }) => p;
+const live = () => ({ status: 'published', publishedAt: { $lte: new Date() } });
+router.get('/posts', async (req, res) => {
+  const q = live();
+  if (req.query.tag) q.tags = String(req.query.tag);
+  if (req.query.category) q.category = String(req.query.category);
+  const posts = await Post.find(q).sort({ publishedAt: -1 }).select('-content -oldSlugs').lean();
+  const all = await Post.find(live()).select('tags category').lean();
+  res.json({
+    posts: posts.map(postCard),
+    tags: [...new Set(all.flatMap((p) => p.tags))].sort(),
+    categories: [...new Set(all.map((p) => p.category).filter(Boolean))].sort(),
+  });
+});
+router.get('/posts/:slug', async (req, res) => {
+  const p = await Post.findOne({ slug: req.params.slug, ...live() }).select('-oldSlugs').lean();
+  if (p) {
+    const more = await Post.find({ ...live(), _id: { $ne: p._id } }).sort({ publishedAt: -1 }).limit(3).select('-content -oldSlugs').lean();
+    return res.json({ ...p, more });
+  }
+  const moved = await Post.findOne({ oldSlugs: req.params.slug, ...live() }).select('slug').lean();
+  if (moved) return res.json({ redirectTo: moved.slug });
+  res.status(404).json({ message: 'Post not found' });
 });
 
 // counts taps on "Buy on Amazon" so the author can see which books people open

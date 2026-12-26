@@ -4,9 +4,10 @@
 const fs = require('fs');
 const path = require('path');
 const config = require('./config');
-const { Book, Page } = require('./models');
+const { Book, Page, Post } = require('./models');
 const { getSettings, getAuthor } = require('./routes/public');
 const { esc } = require('./util');
+const { textOf } = require('./sanitize');
 
 const abs = (u) => (!u ? '' : /^https?:\/\//.test(u) ? u : `${config.siteUrl}${u.startsWith('/') ? '' : '/'}${u}`);
 const clip = (s, n) => {
@@ -14,22 +15,55 @@ const clip = (s, n) => {
   return t.length > n ? `${t.slice(0, n - 1).trim()}…` : t;
 };
 
-function headTags({ title, description, keywords, image, url, type = 'website', noindex, jsonLd, settings }) {
+const tagsOf = (str) => String(str || '').split(/[\s,]+/).map((x) => x.replace(/^#/, '').trim()).filter(Boolean);
+const joinKw = (...parts) => [...new Set(parts.flatMap((p) => String(p || '').split(',')).map((x) => x.trim()).filter(Boolean))].join(', ');
+const socialLinks = (settings, extra = []) => [...Object.entries(settings.social || {}).filter(([k, v]) => v && k !== 'whatsapp').map(([, v]) => v), ...extra].filter(Boolean);
+
+// one place that merges a page's own SEO fields with the sitewide defaults
+function seoOf(s = {}, settings, { title, description, keywords } = {}) {
+  return {
+    title: s.metaTitle || title,
+    description: s.metaDescription || description,
+    keywords: joinKw(s.focusKeyword, s.keywords, keywords, settings.defaultKeywords, tagsOf(s.hashtags).join(',')),
+    ogTitle: s.ogTitle,
+    ogDescription: s.ogDescription,
+    canonical: s.canonicalUrl,
+    noindex: s.noindex,
+    nofollow: s.nofollow,
+    twitterCard: s.twitterCard,
+    hashtags: joinKw(s.hashtags, settings.defaultHashtags),
+    suffix: s.metaTitle ? '' : settings.titleSuffix || '',
+  };
+}
+
+function headTags({ title, description, keywords, image, url, type = 'website', noindex, nofollow, canonical, ogTitle, ogDescription, twitterCard, hashtags, suffix, article, jsonLd, settings }) {
   const t = [];
+  if (suffix && !title.includes(' | ') && !title.includes(suffix.trim())) title = `${title}${suffix}`; // generated titles already carry the site name
+  canonical = /^https?:\/\//.test(canonical || '') ? canonical : url;
+  const ogT = ogTitle || title;
+  const ogD = ogDescription || description;
   t.push(`<title>${esc(title)}</title>`);
   if (description) t.push(`<meta name="description" content="${esc(description)}">`);
   if (keywords) t.push(`<meta name="keywords" content="${esc(keywords)}">`);
-  t.push(`<meta name="robots" content="${noindex ? 'noindex,nofollow' : 'index,follow,max-image-preview:large'}">`);
-  t.push(`<link rel="canonical" href="${esc(url)}">`);
+  t.push(`<meta name="robots" content="${noindex ? 'noindex,nofollow' : `${nofollow ? 'index,nofollow' : 'index,follow'},max-image-preview:large,max-snippet:-1`}">`);
+  t.push(`<link rel="canonical" href="${esc(canonical)}">`);
   t.push(`<meta property="og:site_name" content="${esc(settings.siteName)}">`);
   t.push(`<meta property="og:type" content="${type}">`);
-  t.push(`<meta property="og:title" content="${esc(title)}">`);
-  if (description) t.push(`<meta property="og:description" content="${esc(description)}">`);
-  t.push(`<meta property="og:url" content="${esc(url)}">`);
+  t.push(`<meta property="og:title" content="${esc(ogT)}">`);
+  if (ogD) t.push(`<meta property="og:description" content="${esc(ogD)}">`);
+  t.push(`<meta property="og:url" content="${esc(canonical)}">`);
+  t.push(`<meta property="og:locale" content="en_IN">`);
+  if (article) {
+    if (article.published) t.push(`<meta property="article:published_time" content="${esc(article.published)}">`);
+    if (article.modified) t.push(`<meta property="article:modified_time" content="${esc(article.modified)}">`);
+    if (article.section) t.push(`<meta property="article:section" content="${esc(article.section)}">`);
+    for (const tg of article.tags || []) t.push(`<meta property="article:tag" content="${esc(tg)}">`);
+  }
+  for (const h of tagsOf(hashtags).slice(0, 10)) if (!article) t.push(`<meta property="article:tag" content="${esc(h)}">`);
   if (image) t.push(`<meta property="og:image" content="${esc(image)}">`);
-  t.push(`<meta name="twitter:card" content="${image ? 'summary_large_image' : 'summary'}">`);
-  t.push(`<meta name="twitter:title" content="${esc(title)}">`);
-  if (description) t.push(`<meta name="twitter:description" content="${esc(description)}">`);
+  t.push(`<meta name="twitter:card" content="${esc(twitterCard || (image ? 'summary_large_image' : 'summary'))}">`);
+  t.push(`<meta name="twitter:title" content="${esc(ogT)}">`);
+  if (ogD) t.push(`<meta name="twitter:description" content="${esc(ogD)}">`);
   if (image) t.push(`<meta name="twitter:image" content="${esc(image)}">`);
   if (settings.twitterHandle) t.push(`<meta name="twitter:site" content="${esc(settings.twitterHandle)}">`);
   if (settings.googleVerification) t.push(`<meta name="google-site-verification" content="${esc(settings.googleVerification)}">`);
@@ -55,29 +89,36 @@ async function metaFor(pathname) {
       status: 200,
       tags: headTags({
         ...base,
-        title: s.metaTitle || `${settings.siteName} – ${settings.homeHeading}`,
-        description: s.metaDescription || settings.homeSubheading,
-        keywords: s.keywords,
+        ...seoOf(s, settings, { title: `${settings.siteName} – ${settings.homeHeading}`, description: settings.homeSubheading }),
         image: abs(s.ogImage) || fallbackImg,
-        noindex: s.noindex,
-        jsonLd: { '@context': 'https://schema.org', '@type': 'WebSite', name: settings.siteName, url: config.siteUrl },
+        jsonLd: [
+          { '@context': 'https://schema.org', '@type': 'WebSite', name: settings.siteName, url: config.siteUrl, inLanguage: 'en-IN' },
+          {
+            '@context': 'https://schema.org',
+            '@type': 'Organization',
+            name: settings.siteName,
+            url: config.siteUrl,
+            logo: abs(settings.orgLogo || settings.defaultOgImage) || undefined,
+            email: settings.supportEmail || undefined,
+            telephone: settings.supportPhone || undefined,
+            address: settings.orgLocality ? { '@type': 'PostalAddress', addressLocality: settings.orgLocality, addressCountry: settings.orgCountry || 'IN' } : undefined,
+            sameAs: socialLinks(settings, [settings.authorAmazonUrl]).length ? socialLinks(settings, [settings.authorAmazonUrl]) : undefined,
+          },
+        ],
       }),
     };
   }
 
   if (pathname === '/about') {
     const s = author.seo || {};
-    const same = Object.values(author.socials || {}).filter(Boolean);
+    const same = [...new Set([...Object.values(author.socials || {}).filter(Boolean), ...socialLinks(settings)])];
     return {
       status: 200,
       tags: headTags({
         ...base,
-        title: s.metaTitle || `About ${authorName} | ${settings.siteName}`,
-        description: s.metaDescription || clip(author.bio || author.tagline, 160),
-        keywords: s.keywords,
+        ...seoOf(s, settings, { title: `About ${authorName} | ${settings.siteName}`, description: clip(author.bio || author.tagline, 160) }),
         image: abs(s.ogImage) || abs(author.photo) || fallbackImg,
         type: 'profile',
-        noindex: s.noindex,
         jsonLd: {
           '@context': 'https://schema.org',
           '@type': 'Person',
@@ -105,12 +146,9 @@ async function metaFor(pathname) {
       status: 200,
       tags: headTags({
         ...base,
-        title: s.metaTitle || `${book.title}${book.subtitle ? ` – ${book.subtitle}` : ''} | ${authorName}`,
-        description: s.metaDescription || clip(book.description || book.subtitle, 160),
-        keywords: s.keywords,
+        ...seoOf(s, settings, { title: `${book.title}${book.subtitle ? ` – ${book.subtitle}` : ''} | ${authorName}`, description: clip(book.description || book.subtitle, 160) }),
         image: img,
         type: 'book',
-        noindex: s.noindex,
         jsonLd: {
           '@context': 'https://schema.org',
           '@type': 'Book',
@@ -123,6 +161,62 @@ async function metaFor(pathname) {
           author: { '@type': 'Person', name: authorName },
           url: base.url,
           offers: { '@type': 'Offer', url: book.amazonUrl || base.url, availability: 'https://schema.org/InStock' },
+        },
+      }),
+    };
+  }
+
+  if (pathname === '/blog') {
+    const s = settings.blogSeo || {};
+    return {
+      status: 200,
+      tags: headTags({
+        ...base,
+        ...seoOf(s, settings, { title: `${settings.blogTitle || 'Blog'} | ${settings.siteName}`, description: settings.blogIntro || `Articles and updates from ${authorName}.` }),
+        image: abs(s.ogImage) || fallbackImg,
+        jsonLd: { '@context': 'https://schema.org', '@type': 'Blog', name: settings.blogTitle || 'Blog', url: base.url, publisher: { '@type': 'Organization', name: settings.siteName } },
+      }),
+    };
+  }
+
+  const pm = pathname.match(/^\/blog\/([^/]+)$/);
+  if (pm) {
+    const slug = decodeURIComponent(pm[1]);
+    const post = await Post.findOne({ slug, status: 'published', publishedAt: { $lte: new Date() } }).lean();
+    if (!post) {
+      const moved = await Post.findOne({ oldSlugs: slug, status: 'published' }).select('slug').lean();
+      if (moved) return { redirect: `/blog/${encodeURIComponent(moved.slug)}` };
+      return { status: 404, tags: headTags({ ...base, title: `Page not found | ${settings.siteName}`, noindex: true }) };
+    }
+    const s = post.seo || {};
+    const img = abs(s.ogImage) || abs(post.cover) || fallbackImg;
+    const desc = post.excerpt || textOf(post.content);
+    const own = seoOf(s, settings, { title: post.title, description: clip(desc, 160), keywords: post.tags.join(', ') });
+    return {
+      status: 200,
+      tags: headTags({
+        ...base,
+        ...own,
+        title: s.metaTitle || `${post.title} | ${settings.siteName}`,
+        suffix: '',
+        image: img,
+        type: 'article',
+        article: { published: post.publishedAt && post.publishedAt.toISOString(), modified: post.updatedAt.toISOString(), section: post.category, tags: [...post.tags, ...tagsOf(s.hashtags)] },
+        jsonLd: {
+          '@context': 'https://schema.org',
+          '@type': 'BlogPosting',
+          headline: clip(post.title, 110),
+          description: clip(desc, 300),
+          image: img || undefined,
+          datePublished: post.publishedAt,
+          dateModified: post.updatedAt,
+          keywords: post.tags.length ? post.tags.join(', ') : undefined,
+          articleSection: post.category || undefined,
+          wordCount: textOf(post.content).split(' ').filter(Boolean).length,
+          inLanguage: 'en-IN',
+          mainEntityOfPage: base.url,
+          author: { '@type': 'Person', name: post.author || authorName },
+          publisher: { '@type': 'Organization', name: settings.siteName, logo: abs(settings.orgLogo || settings.defaultOgImage) ? { '@type': 'ImageObject', url: abs(settings.orgLogo || settings.defaultOgImage) } : undefined },
         },
       }),
     };
@@ -159,10 +253,13 @@ async function sitemap(_req, res, next) {
   try {
     const books = await Book.find({ published: true, 'seo.noindex': { $ne: true } }).select('slug updatedAt').lean();
     const pages = await Page.find({ published: true }).select('slug updatedAt').lean();
+    const posts = await Post.find({ status: 'published', publishedAt: { $lte: new Date() }, 'seo.noindex': { $ne: true } }).select('slug updatedAt cover').lean();
     const urls = [
       { loc: `${config.siteUrl}/` },
+      { loc: `${config.siteUrl}/blog` },
       { loc: `${config.siteUrl}/about` },
       ...pages.map((p) => ({ loc: `${config.siteUrl}/page/${encodeURIComponent(p.slug)}`, lastmod: p.updatedAt.toISOString().slice(0, 10) })),
+      ...posts.map((p) => ({ loc: `${config.siteUrl}/blog/${encodeURIComponent(p.slug)}`, lastmod: p.updatedAt.toISOString().slice(0, 10) })),
       ...books.map((b) => ({ loc: `${config.siteUrl}/books/${encodeURIComponent(b.slug)}`, lastmod: b.updatedAt.toISOString().slice(0, 10) })),
     ];
     const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls

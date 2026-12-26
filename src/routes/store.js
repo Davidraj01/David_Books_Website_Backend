@@ -20,7 +20,7 @@ router.get('/store/config', async (_req, res) => {
   const methods = await PaymentMethod.find({ enabled: true }).sort({ order: 1, createdAt: 1 }).lean();
   const view = (m) => ({ _id: m._id, name: m.name, type: m.type, forEbook: m.forEbook, forPaperback: m.forPaperback });
   res.json({
-    open: s.storeOpen, currency: s.currency, symbol: s.currencySymbol, shippingFee: s.shippingFee, freeShippingAbove: s.freeShippingAbove,
+    open: s.storeOpen, paperbackOpen: !!s.paperbackOpen, currency: s.currency, symbol: s.currencySymbol, shippingFee: s.shippingFee, freeShippingAbove: s.freeShippingAbove,
     supportPhone: s.supportPhone, supportEmail: s.supportEmail,
     ebookMethods: methods.filter((m) => m.forEbook && m.type !== 'cod').map(view),
     paperbackMethods: methods.filter((m) => m.forPaperback).map(view),
@@ -34,6 +34,7 @@ router.post('/orders', orderLimiter, async (req, res) => {
   const s = await getSettings();
   if (!s.storeOpen) return res.status(400).json({ message: 'The store is closed for the moment. Please try again later.' });
   const type = b.type === 'paperback' ? 'paperback' : 'ebook';
+  if (type === 'paperback' && !s.paperbackOpen) return res.status(400).json({ message: 'Paperbacks are coming soon. Ordering is not open yet.' });
   const book = await Book.findOne({ _id: /^[a-f0-9]{24}$/.test(String(b.bookId)) ? b.bookId : null, published: true });
   if (!book) return res.status(404).json({ message: 'Book not found' });
   const unitPrice = type === 'ebook' ? book.ebookPrice : book.paperbackPrice;

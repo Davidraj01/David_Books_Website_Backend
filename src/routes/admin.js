@@ -6,13 +6,14 @@ const multer = require('multer');
 const config = require('../config');
 const auth = require('../middleware/auth');
 const sharp = require('sharp');
-const { Book, Author, Settings, Contact, PaymentMethod, Order, PushSub, Page } = require('../models');
+const { Book, Author, Settings, Contact, PaymentMethod, Order, PushSub, Page, Post } = require('../models');
 const cloud = require('../services/cloudinary');
 const { ensureDefaults } = require('./pages');
 const ebook = require('../services/ebook');
 const push = require('../services/push');
 const { markPaid, notifyStatus } = require('../services/orders');
-const { uniqueSlug, slugify, isHttpUrl } = require('../util');
+const { clean: cleanHtml, textOf } = require('../sanitize');
+const { uniqueSlug, uniquePostSlug, slugify, isHttpUrl } = require('../util');
 const { getSettings, getAuthor } = require('./public');
 
 router.use(auth);
@@ -48,7 +49,7 @@ router.post('/upload', (req, res) => {
 // ---------- helpers ----------
 const plain = (x) => (x && typeof x.toObject === 'function' ? x.toObject() : { ...(x || {}) });
 const pick = (obj, keys) => Object.fromEntries(keys.filter((k) => obj[k] !== undefined).map((k) => [k, obj[k]]));
-const SEO_KEYS = ['metaTitle', 'metaDescription', 'keywords', 'ogImage', 'noindex'];
+const SEO_KEYS = ['metaTitle', 'metaDescription', 'keywords', 'ogImage', 'noindex', 'focusKeyword', 'hashtags', 'canonicalUrl', 'ogTitle', 'ogDescription', 'twitterCard', 'nofollow'];
 const cleanSeo = (s = {}) => pick(s, SEO_KEYS);
 
 // ---------- books ----------
@@ -146,17 +147,70 @@ router.put('/settings', async (req, res) => {
     s,
     pick(b, ['siteName', 'homeHeading', 'homeSubheading', 'footerText', 'authorAmazonUrl', 'defaultOgImage', 'twitterHandle', 'googleVerification', 'bingVerification', 'gaId', 'robotsExtra', 'currency', 'currencySymbol', 'supportPhone', 'supportEmail', 'cloudName', 'cloudApiKey', 'smtpHost', 'smtpUser', 'smtpFrom'])
   );
-  Object.assign(s, pick(b, ['storeOpen']));
+  Object.assign(s, pick(b, ['storeOpen', 'paperbackOpen']));
   if (b.smtpPass) s.smtpPass = String(b.smtpPass).replace(/\s+/g, ''); // blank = keep the saved one (app passwords are shown with spaces)
   if (b.smtpPort !== undefined) s.smtpPort = Number(b.smtpPort) || 587;
   if (b.smtpSecure !== undefined) s.smtpSecure = !!b.smtpSecure;
   if (b.cloudApiSecret) s.cloudApiSecret = String(b.cloudApiSecret).trim(); // blank = keep the saved one
   for (const k of ['shippingFee', 'freeShippingAbove', 'maxReaderDevices']) if (b[k] !== undefined) s[k] = Math.max(k === 'maxReaderDevices' ? 1 : 0, Number(b[k]) || 0);
+  for (const k of ['titleSuffix', 'defaultKeywords', 'defaultHashtags', 'orgLogo', 'orgLocality', 'orgCountry', 'blogTitle', 'blogIntro']) if (b[k] !== undefined) s[k] = String(b[k]).trim().slice(0, 600);
+  if (b.social) s.social = { ...plain(s.social), ...Object.fromEntries(Object.entries(b.social).filter(([k, v]) => k in plain(s.social) && typeof v === 'string').map(([k, v]) => [k, v.trim().slice(0, 300)])) };
+  if (b.blogSeo) s.blogSeo = { ...plain(s.blogSeo), ...cleanSeo(b.blogSeo) };
   if (b.homeSeo) s.homeSeo = { ...plain(s.homeSeo), ...cleanSeo(b.homeSeo) };
   await s.save();
   res.json(safeSettings(s));
 });
 
+
+// ---------- blog posts ----------
+const POST_KEYS = ['title', 'excerpt', 'cover', 'coverAlt', 'category', 'author'];
+const tagList = (v) => [...new Set((Array.isArray(v) ? v : String(v || '').split(',')).map((t) => String(t).replace(/^#/, '').trim()).filter(Boolean))].slice(0, 20);
+function applyPost(post, b) {
+  Object.assign(post, pick(b, POST_KEYS));
+  if (b.content !== undefined) {
+    post.content = cleanHtml(b.content);
+    post.readMinutes = Math.max(1, Math.round(textOf(post.content).split(' ').filter(Boolean).length / 200));
+  }
+  if (b.tags !== undefined) post.tags = tagList(b.tags);
+  if (b.seo) post.seo = { ...plain(post.seo), ...cleanSeo(b.seo) };
+}
+router.get('/posts', async (_req, res) => {
+  res.json(await Post.find().sort({ updatedAt: -1 }).select('-content').lean());
+});
+router.get('/posts/:id', async (req, res) => {
+  const p = await Post.findById(req.params.id).lean();
+  if (!p) return res.status(404).json({ message: 'Post not found' });
+  res.json(p);
+});
+router.post('/posts', async (req, res) => {
+  const b = req.body || {};
+  if (!String(b.title || '').trim()) return res.status(400).json({ message: 'Please give the post a title' });
+  const post = new Post({ title: String(b.title).trim(), slug: await uniquePostSlug(b.slug || b.title) });
+  applyPost(post, b);
+  if (b.status === 'published') { post.status = 'published'; post.publishedAt = b.publishedAt ? new Date(b.publishedAt) : new Date(); }
+  await post.save();
+  res.status(201).json(post);
+});
+router.put('/posts/:id', async (req, res) => {
+  const post = await Post.findById(req.params.id);
+  if (!post) return res.status(404).json({ message: 'Post not found' });
+  const b = req.body || {};
+  if (b.title !== undefined && !String(b.title).trim()) return res.status(400).json({ message: 'Title cannot be empty' });
+  applyPost(post, b);
+  if (b.slug !== undefined && slugify(b.slug) !== post.slug && String(b.slug).trim()) {
+    const next = await uniquePostSlug(b.slug, post._id);
+    if (next !== post.slug) { post.oldSlugs = [...new Set([...(post.oldSlugs || []), post.slug])].filter((x) => x !== next); post.slug = next; }
+  }
+  if (b.status === 'published' && post.status !== 'published') { post.status = 'published'; post.publishedAt = b.publishedAt ? new Date(b.publishedAt) : post.publishedAt || new Date(); }
+  else if (b.status === 'draft') post.status = 'draft';
+  if (b.publishedAt && post.status === 'published') post.publishedAt = new Date(b.publishedAt);
+  await post.save();
+  res.json(post);
+});
+router.delete('/posts/:id', async (req, res) => {
+  await Post.findByIdAndDelete(req.params.id);
+  res.json({ ok: true });
+});
 
 // ---------- e-book file (PDF kept privately in the database) ----------
 const pdfUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 60 * 1024 * 1024 } });

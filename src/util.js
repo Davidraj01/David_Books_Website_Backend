@@ -1,4 +1,4 @@
-const { Book } = require('./models');
+const { Book, Post } = require('./models');
 
 // Tamil (and any non-latin) titles produce an empty ascii slug, so fall back to "book".
 function slugify(text) {
@@ -23,6 +23,15 @@ async function uniqueSlug(base, ignoreId) {
   return slug;
 }
 
+async function uniquePostSlug(base, ignoreId) {
+  const root = slugify(base).replace(/^book$/, 'post');
+  let slug = root;
+  let n = 1;
+  // eslint-disable-next-line no-await-in-loop
+  while (await Post.exists({ slug, ...(ignoreId ? { _id: { $ne: ignoreId } } : {}) })) { n += 1; slug = `${root}-${n}`; }
+  return slug;
+}
+
 const esc = (s) =>
   String(s ?? '')
     .replace(/&/g, '&amp;')
@@ -39,4 +48,5 @@ function isHttpUrl(u) {
   }
 }
 
-module.exports = { slugify, uniqueSlug, esc, isHttpUrl };
+module.exports = {
+  uniquePostSlug, slugify, uniqueSlug, esc, isHttpUrl };

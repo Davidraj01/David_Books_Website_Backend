@@ -7,6 +7,13 @@ const seo = {
   keywords: { type: String, default: '', trim: true, maxlength: 400 },
   ogImage: { type: String, default: '', trim: true },
   noindex: { type: Boolean, default: false },
+  focusKeyword: { type: String, default: '', trim: true, maxlength: 80 },
+  hashtags: { type: String, default: '', trim: true, maxlength: 400 }, // "#books #tamil" shown on share previews and posts
+  canonicalUrl: { type: String, default: '', trim: true, maxlength: 500 },
+  ogTitle: { type: String, default: '', trim: true, maxlength: 120 },
+  ogDescription: { type: String, default: '', trim: true, maxlength: 320 },
+  twitterCard: { type: String, default: '', trim: true, maxlength: 30 }, // '' = automatic
+  nofollow: { type: Boolean, default: false },
 };
 
 const bookSchema = new Schema(
@@ -72,9 +79,23 @@ const settingsSchema = new Schema(
     bingVerification: { type: String, default: '' },
     gaId: { type: String, default: '' }, // G-XXXXXXX
     robotsExtra: { type: String, default: '' },
+    titleSuffix: { type: String, default: '' }, // e.g. " | Davidraj Publications", added to titles that have none of their own
+    defaultKeywords: { type: String, default: '' },
+    defaultHashtags: { type: String, default: '' },
+    orgLogo: { type: String, default: '' },
+    orgLocality: { type: String, default: '' },
+    orgCountry: { type: String, default: 'IN' },
+    social: {
+      facebook: { type: String, default: '' }, instagram: { type: String, default: '' }, youtube: { type: String, default: '' },
+      linkedin: { type: String, default: '' }, x: { type: String, default: '' }, whatsapp: { type: String, default: '' }, amazon: { type: String, default: '' },
+    },
+    blogTitle: { type: String, default: 'Blog' },
+    blogIntro: { type: String, default: '' },
+    blogSeo: seo,
     homeSeo: seo,
     // ---- store ----
     storeOpen: { type: Boolean, default: true },
+    paperbackOpen: { type: Boolean, default: false }, // false = paperbacks show "coming soon" and cannot be ordered
     currency: { type: String, default: 'INR' },
     currencySymbol: { type: String, default: '₹' },
     shippingFee: { type: Number, default: 0, min: 0 }, // flat courier charge per paperback order
@@ -120,7 +141,28 @@ const contactSchema = new Schema(
 const customerSchema = new Schema({ email: { type: String, required: true, unique: true, lowercase: true, trim: true }, lastLogin: Date }, { timestamps: true });
 const loginCodeSchema = new Schema({ email: { type: String, required: true, index: true }, codeHash: String, tries: { type: Number, default: 0 }, expiresAt: { type: Date, expires: 0 } });
 
+const postSchema = new Schema(
+  {
+    title: { type: String, required: true, trim: true, maxlength: 200 },
+    slug: { type: String, required: true, unique: true, index: true },
+    excerpt: { type: String, default: '', maxlength: 500 },
+    content: { type: String, default: '' }, // sanitised HTML
+    cover: { type: String, default: '' },
+    coverAlt: { type: String, default: '', maxlength: 200 },
+    category: { type: String, default: '', trim: true, maxlength: 60 },
+    tags: { type: [String], default: [] },
+    author: { type: String, default: '', maxlength: 100 },
+    status: { type: String, enum: ['draft', 'published'], default: 'draft', index: true },
+    publishedAt: { type: Date, default: null },
+    readMinutes: { type: Number, default: 1 },
+    oldSlugs: { type: [String], default: [], index: true },
+    seo,
+  },
+  { timestamps: true }
+);
+
 module.exports = {
+  Post: mongoose.model('Post', postSchema),
   ...require('./store'),
   Customer: mongoose.model('Customer', customerSchema),
   LoginCode: mongoose.model('LoginCode', loginCodeSchema),
