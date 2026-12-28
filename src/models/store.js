@@ -16,6 +16,8 @@ const paymentMethodSchema = new Schema(
     forPaperback: { type: Boolean, default: true },
     instructions: { type: String, default: '', maxlength: 3000 }, // shown to the buyer (UPI id, bank details…)
     qrImage: { type: String, default: '' },
+    upiId: { type: String, default: '', trim: true, maxlength: 80 }, // when set, the order page draws a QR with the exact amount
+    upiName: { type: String, default: '', trim: true, maxlength: 60 },
     keyId: { type: String, default: '', trim: true },
     keySecret: { type: String, default: '' }, // never sent back to a browser
     webhookSecret: { type: String, default: '' }, // never sent back to a browser

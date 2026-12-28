@@ -238,12 +238,14 @@ router.delete('/books/:id/ebook', async (req, res) => {
 
 // ---------- payment methods ----------
 const mView = (m) => { const o = m.toObject ? m.toObject() : m; const { keySecret, webhookSecret, ...rest } = o; return { ...rest, hasSecret: !!keySecret, hasWebhookSecret: !!webhookSecret }; };
-const M_KEYS = ['type', 'name', 'enabled', 'forEbook', 'forPaperback', 'instructions', 'qrImage', 'keyId'];
+const M_KEYS = ['type', 'name', 'enabled', 'forEbook', 'forPaperback', 'instructions', 'qrImage', 'keyId', 'upiId', 'upiName'];
+const UPI_RE = /^[a-zA-Z0-9._-]{2,}@[a-zA-Z][a-zA-Z0-9.-]{1,}$/;
 router.get('/payment-methods', async (_req, res) => res.json((await PaymentMethod.find().sort({ order: 1, createdAt: 1 })).map(mView)));
 router.post('/payment-methods', async (req, res) => {
   const b = req.body;
   if (!['razorpay', 'manual', 'cod'].includes(b.type)) return res.status(400).json({ message: 'Choose a type' });
   if (!String(b.name || '').trim()) return res.status(400).json({ message: 'Give this method a name' });
+  if (b.upiId && !UPI_RE.test(String(b.upiId).trim())) return res.status(400).json({ message: 'UPI ID looks wrong. It should look like name@bank' });
   const last = await PaymentMethod.findOne().sort({ order: -1 }).lean();
   const m = await PaymentMethod.create({ ...pick(b, M_KEYS), keySecret: b.keySecret || '', webhookSecret: b.webhookSecret || '', order: (last?.order || 0) + 1, ...(b.type === 'cod' ? { forEbook: false } : {}) });
   res.status(201).json(mView(m));
@@ -252,6 +254,7 @@ router.put('/payment-methods/:id', async (req, res) => {
   const m = await PaymentMethod.findById(req.params.id);
   if (!m) return res.status(404).json({ message: 'Not found' });
   const b = req.body;
+  if (b.upiId && !UPI_RE.test(String(b.upiId).trim())) return res.status(400).json({ message: 'UPI ID looks wrong. It should look like name@bank' });
   Object.assign(m, pick(b, M_KEYS.filter((k) => k !== 'type')));
   if (b.keySecret) m.keySecret = b.keySecret; // left blank = keep the saved secret
   if (b.webhookSecret) m.webhookSecret = b.webhookSecret;

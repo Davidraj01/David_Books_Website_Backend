@@ -63,7 +63,7 @@ function publicView(order, method) {
     paymentStatus: o.paymentStatus, paymentRef: o.paymentRef, status: o.status,
     courier: o.courier, trackingNo: o.trackingNo, trackingUrl: o.trackingUrl, createdAt: o.createdAt,
     readToken: o.type === 'ebook' && o.paymentStatus === 'paid' ? o.accessToken : undefined,
-    payInstructions: method && o.methodType === 'manual' && o.paymentStatus !== 'paid' ? { text: method.instructions, qrImage: method.qrImage } : undefined,
+    payInstructions: method && o.methodType === 'manual' && o.paymentStatus !== 'paid' ? { text: method.instructions, qrImage: method.qrImage, upiId: method.upiId || undefined, upiName: method.upiName || undefined } : undefined,
   };
 }
 
