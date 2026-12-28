@@ -102,6 +102,7 @@ const settingsSchema = new Schema(
     freeShippingAbove: { type: Number, default: 0, min: 0 }, // 0 = never free
     supportPhone: { type: String, default: '+91 9994401291' },
     supportEmail: { type: String, default: '' },
+    adminEmail: { type: String, default: '' }, // gets an email for every new order and every payment waiting for approval (empty = support email)
     maxReaderDevices: { type: Number, default: 2, min: 1 },
     vapidPublic: { type: String, default: '' },
     vapidPrivate: { type: String, default: '' }, // never sent to any browser

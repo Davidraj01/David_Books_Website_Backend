@@ -81,7 +81,7 @@ router.post('/orders', orderLimiter, async (req, res) => {
   await order.save();
 
   mailOrderPlaced(order, method.name);
-  if (s.supportEmail) require('../services/mailer').send({ to: s.supportEmail, subject: `New ${type === 'ebook' ? 'e-book' : 'paperback'} order ${code(order)}`, text: `${customer.name} (${customer.email}, ${customer.phone}) ordered ${book.title} for ${money(order)} via ${method.name}. Open the admin panel to review.` });
+  if (s.adminEmail || s.supportEmail) require('../services/mailer').send({ to: s.adminEmail || s.supportEmail, subject: `New ${type === 'ebook' ? 'e-book' : 'paperback'} order ${code(order)}`, text: `${customer.name} (${customer.email}, ${customer.phone}) ordered ${book.title} for ${money(order)} via ${method.name}. Open the admin panel to review.` });
   push.notifyAdmins({
     title: `New ${type === 'ebook' ? 'e-book' : 'paperback'} order ${code(order)}`,
     body: `${customer.name} · ${book.title} · ${money(order)} · ${method.name}`,
@@ -118,6 +118,9 @@ router.post('/orders/:id/proof', async (req, res) => {
   o.paymentRef = ref;
   o.paymentStatus = 'awaiting_verification';
   await o.save();
+  const s = await getSettings();
+  const to = s.adminEmail || s.supportEmail;
+  if (to) require('../services/mailer').send({ to, subject: `Payment waiting for approval ${code(o)} – ${money(o)}`, text: `${o.customer.name} (${o.customer.email}, ${o.customer.phone}) says they paid ${money(o)} for “${o.bookTitle}” (${o.type}) via ${o.methodName}.\n\nPayment number (UTR) they entered: ${ref}\n\nCheck it in your UPI app, then approve it here: ${require('../config').siteUrl}/admin/orders` });
   push.notifyAdmins({ title: `Verify payment ${code(o)}`, body: `${o.customer.name} says they paid ${money(o)}. Ref: ${ref}`, url: '/admin/orders', tag: `order-${o._id}` });
   res.json(publicView(o, await PaymentMethod.findById(o.method).lean()));
 });

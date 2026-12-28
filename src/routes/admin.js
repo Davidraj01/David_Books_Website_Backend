@@ -145,7 +145,7 @@ router.put('/settings', async (req, res) => {
   const b = req.body;
   Object.assign(
     s,
-    pick(b, ['siteName', 'homeHeading', 'homeSubheading', 'footerText', 'authorAmazonUrl', 'defaultOgImage', 'twitterHandle', 'googleVerification', 'bingVerification', 'gaId', 'robotsExtra', 'currency', 'currencySymbol', 'supportPhone', 'supportEmail', 'cloudName', 'cloudApiKey', 'smtpHost', 'smtpUser', 'smtpFrom'])
+    pick(b, ['adminEmail', 'siteName', 'homeHeading', 'homeSubheading', 'footerText', 'authorAmazonUrl', 'defaultOgImage', 'twitterHandle', 'googleVerification', 'bingVerification', 'gaId', 'robotsExtra', 'currency', 'currencySymbol', 'supportPhone', 'supportEmail', 'cloudName', 'cloudApiKey', 'smtpHost', 'smtpUser', 'smtpFrom'])
   );
   Object.assign(s, pick(b, ['storeOpen', 'paperbackOpen']));
   if (b.smtpPass) s.smtpPass = String(b.smtpPass).replace(/\s+/g, ''); // blank = keep the saved one (app passwords are shown with spaces)
