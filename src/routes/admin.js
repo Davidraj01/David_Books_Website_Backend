@@ -154,6 +154,7 @@ router.put('/settings', async (req, res) => {
   if (b.cloudApiSecret) s.cloudApiSecret = String(b.cloudApiSecret).trim(); // blank = keep the saved one
   for (const k of ['shippingFee', 'freeShippingAbove', 'maxReaderDevices']) if (b[k] !== undefined) s[k] = Math.max(k === 'maxReaderDevices' ? 1 : 0, Number(b[k]) || 0);
   for (const k of ['titleSuffix', 'defaultKeywords', 'defaultHashtags', 'orgLogo', 'orgLocality', 'orgCountry', 'blogTitle', 'blogIntro']) if (b[k] !== undefined) s[k] = String(b[k]).trim().slice(0, 600);
+  if (Array.isArray(b.faqs)) s.faqs = b.faqs.slice(0, 40).map((f) => ({ q: String(f.q || '').trim().slice(0, 300), a: String(f.a || '').trim().slice(0, 3000) })).filter((f) => f.q && f.a);
   if (b.social) s.social = { ...plain(s.social), ...Object.fromEntries(Object.entries(b.social).filter(([k, v]) => k in plain(s.social) && typeof v === 'string').map(([k, v]) => [k, v.trim().slice(0, 300)])) };
   if (b.blogSeo) s.blogSeo = { ...plain(s.blogSeo), ...cleanSeo(b.blogSeo) };
   if (b.homeSeo) s.homeSeo = { ...plain(s.homeSeo), ...cleanSeo(b.homeSeo) };

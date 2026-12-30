@@ -27,6 +27,8 @@ router.get('/books/:slug', async (req, res) => {
   res.status(404).json({ message: 'Book not found' });
 });
 
+router.get('/faqs', async (_req, res) => res.json(require('../faqs').faqList((await getSettings()).toObject(), (await getAuthor()).toObject())));
+
 // ---- blog ----
 const postCard = ({ content, ...p }) => p;
 const live = () => ({ status: 'published', publishedAt: { $lte: new Date() } });

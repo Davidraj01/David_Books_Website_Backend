@@ -89,6 +89,7 @@ const settingsSchema = new Schema(
       facebook: { type: String, default: '' }, instagram: { type: String, default: '' }, youtube: { type: String, default: '' },
       linkedin: { type: String, default: '' }, x: { type: String, default: '' }, whatsapp: { type: String, default: '' }, amazon: { type: String, default: '' },
     },
+    faqs: { type: [{ q: { type: String, maxlength: 300 }, a: { type: String, maxlength: 3000 }, _id: false }], default: [] },
     blogTitle: { type: String, default: 'Blog' },
     blogIntro: { type: String, default: '' },
     blogSeo: seo,

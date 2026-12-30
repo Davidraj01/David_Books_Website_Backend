@@ -46,6 +46,8 @@ app.use('/api', (_req, res) => res.status(404).json({ message: 'Not found' }));
 
 app.use('/uploads', express.static(config.uploadDir, { maxAge: '30d', immutable: true }));
 app.get('/sitemap.xml', seo.sitemap);
+app.get(['/llms.txt', '/llms-full.txt'], seo.llms);
+app.get('/seo-render', seo.renderData);
 app.get('/robots.txt', seo.robots);
 
 // built React app (assets are fingerprinted, index.html is rendered with SEO tags)
